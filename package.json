@@ -1,0 +1,13 @@
+{
+  "name": "litellm-buzz-gateway",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "engines": { "node": ">=20.19.0" },
+  "type": "module",
+  "description": "A small, opt-in LiteLLM-authenticated Buzz relay gateway",
+  "dependencies": {
+    "@noble/curves": "2.0.1",
+    "nostr-tools": "2.25.2"
+  }
+}
