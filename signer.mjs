@@ -11,6 +11,24 @@ const ALIAS = /^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/;
 const CONTROL_OR_FORMAT = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
 const SECRET = /(?:nsec1[0-9a-z]{6,}|sk-[A-Za-z0-9_-]{8,}|(?:^|[^a-fA-F0-9])[0-9a-fA-F]{64}(?:$|[^a-fA-F0-9]))/i;
 const KEYS = ["channel", "text", "dry_run", "alias"];
+const VIA_LABEL = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,47}$/;
+function attributionMode() {
+  const mode = process.env.BUZZ_ATTRIBUTION ?? "legacy";
+  if (mode !== "legacy" && mode !== "client") throw new Error("invalid attribution mode");
+  return mode;
+}
+function loadViaLabels() {
+  let labels;
+  try { labels = JSON.parse(process.env.BUZZ_VIA_LABELS ?? "{}"); } catch { throw new Error("invalid via labels"); }
+  if (!labels || Object.getPrototypeOf(labels) !== Object.prototype ||
+      Object.entries(labels).some(([key, value]) => !ALIAS.test(key) || typeof value !== "string"))
+    throw new Error("invalid via labels");
+  return labels;
+}
+function publicViaLabel(alias, labels) {
+  const label = Object.hasOwn(labels, alias) ? labels[alias] : "automation";
+  return VIA_LABEL.test(label) && label === label.trim() && !SECRET.test(label) ? label : "automation";
+}
 
 function validate(input, channels) {
   if (!input || Object.getPrototypeOf(input) !== Object.prototype ||
@@ -149,16 +167,20 @@ export function createSigner({ relay, pubkey, channels, secret, fetchImpl = fetc
       url.pathname !== "/" || !HEX64.test(pubkey) || (secret && getPublicKey(secret) !== pubkey))
     throw new Error("Invalid signer configuration");
   const allowed = new Set(channels);
+  const mode = attributionMode();
+  const viaLabels = mode === "client" ? loadViaLabels() : null;
   return async raw => {
     try {
       if (!raw || Object.getPrototypeOf(raw) !== Object.prototype) throw new Error();
       if (raw.dry_run === false && (!secret || process.env.BUZZ_SIGNER_LIVE !== "1")) throw new Error();
       if (raw.op === undefined) {
         const request = validate(raw, allowed);
-        const content = `🤖 ${request.text.trimEnd()}\n🤖 from "${request.alias}" via lite-llm MCP 🤖`;
-        if (request.dry_run) return { preview: content };
-        const event = finalizeEvent({ kind: 9, created_at: now(), content,
-          tags: [["h", request.channel], ["ms", String(Date.now() % 1000)]] }, secret);
+        const content = mode === "client" ? request.text.trimEnd() :
+          `🤖 ${request.text.trimEnd()}\n🤖 from "${request.alias}" via lite-llm MCP 🤖`;
+        const attribution = mode === "client" ? [["buzz:via", publicViaLabel(request.alias, viaLabels)]] : [];
+        if (request.dry_run) return mode === "client" ? { preview: content, tags: attribution } : { preview: content };
+        const tags = [["h", request.channel], ["ms", String(Date.now() % 1000)], ...attribution];
+        const event = finalizeEvent({ kind: 9, created_at: now(), content, tags }, secret);
         await publish(url, event, secret, fetchImpl);
         return { id: event.id };
       }

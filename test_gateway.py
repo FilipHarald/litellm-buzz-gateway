@@ -72,6 +72,43 @@ class GatewayTests(unittest.TestCase):
                                         "dry_run": True, "alias": "verified-alias"}, operator=False)
         auth.assert_called_once_with("virtual-secret")
 
+    @patch("gateway._signer", return_value={"preview": "hello", "tags": [["buzz:via", "automation"]]})
+    @patch("gateway._authorize", return_value="verified-alias")
+    def test_gateway_accepts_exact_client_dry_run_shape(self, auth, signer):
+        req = {"jsonrpc": "2.0", "id": 9, "method": "tools/call",
+               "params": {"name": "buzz_send", "arguments": {"channel": "uuid", "text": "hello"}}}
+        status, body = self.request(json.dumps(req))
+        self.assertEqual(status, 200)
+        self.assertFalse(body["result"]["isError"])
+        self.assertEqual(json.loads(body["result"]["content"][0]["text"]), signer.return_value)
+        for field in ("tags", "via", "label"):
+            req["params"]["arguments"][field] = "forged"
+            self.assertEqual(self.request(json.dumps(req))[0], 400)
+            del req["params"]["arguments"][field]
+        signer.assert_called_once()
+
+    @patch.dict(os.environ, BUZZ_SIGNER_SOCKET="/tmp/test-signer.sock")
+    def test_signer_response_parser_accepts_only_single_via_tag_for_nonoperator(self):
+        class FakeSocket:
+            def __init__(self, value):
+                self.value = value
+            def settimeout(self, _): pass
+            def connect(self, _): pass
+            def sendall(self, _): pass
+            def makefile(self, _): return io.BytesIO(self.value.encode())
+            def close(self): pass
+        for tags, expected in [
+                ([["buzz:via", "automation"]], {"preview": "hello", "tags": [["buzz:via", "automation"]]}),
+                ([["buzz:via", "automation"], ["x", "y"]], None),
+                ([["buzz:via", "automation"], ["buzz:via", "other"]], None)]:
+            with patch("gateway.socket.socket", return_value=FakeSocket(
+                    json.dumps({"preview": "hello", "tags": tags}) + "\n")):
+                self.assertEqual(gateway._signer({"channel": "x", "dry_run": True}), expected)
+                self.assertIsNone(gateway._signer({"channel": "x", "dry_run": False}))
+        with patch("gateway.socket.socket", return_value=FakeSocket(
+                json.dumps({"preview": "hello", "tags": [["buzz:via", "automation"]]}) + "\n")):
+            self.assertIsNone(gateway._signer({"op": "admin", "dry_run": True}, operator=True))
+
     @patch("gateway._signer")
     @patch("gateway._authorize", return_value=None)
     def test_revoked_key_denied(self, auth, signer):

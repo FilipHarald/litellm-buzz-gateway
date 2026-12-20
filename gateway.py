@@ -115,6 +115,12 @@ def _signer(payload, operator=False):
             return {"error": True}
         if len(result) == 1 and isinstance(result.get("preview"), str):
             return {"preview": result["preview"]}
+        if (not operator and payload.get("dry_run") is True and
+                len(result) == 2 and isinstance(result.get("preview"), str) and
+                isinstance(result.get("tags"), list) and len(result["tags"]) == 1 and
+                isinstance(result["tags"][0], list) and len(result["tags"][0]) == 2 and
+                result["tags"][0][0] == "buzz:via" and isinstance(result["tags"][0][1], str)):
+            return {"preview": result["preview"], "tags": result["tags"]}
         if len(result) == 1 and isinstance(result.get("preview"), dict) and operator:
             return {"preview": result["preview"]}
         if len(result) == 1 and isinstance(result.get("id"), str) and not operator:

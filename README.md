@@ -30,13 +30,19 @@ Point an MCP client at `http://127.0.0.1:8787/mcp` (adjust the port) with `Autho
 
 Sending requires `dry_run: false`, `BUZZ_ALLOW_LIVE=true` in the gateway and `BUZZ_SIGNER_LIVE=1` in the signer. Admin tools are hidden and denied unless the gateway has `BUZZ_OPERATOR_SHA256` (SHA-256 hex of the exact authorized virtual key without a newline) and the signer's `BUZZ_PUBKEY`. Member listing, lookup and membership previews require live signed relay queries even when publishing is disabled at the gateway. Channel creation requires explicitly setting `BUZZ_CHANNELS` to `*`, which also allows **all** channels for all authorized senders. Prefer explicit UUIDs.
 
+### Optional client attribution
+
+Signer-only `BUZZ_ATTRIBUTION` defaults to `legacy`, preserving the exact existing body and preview. Set it to `client` in the signer only to publish kind-9 text as `trimEnd()` text with exactly one `["buzz:via", label]` tag alongside `h` and `ms`. Configure signer-only `BUZZ_VIA_LABELS` as a JSON object explicitly mapping verified key aliases to operator-approved **public** labels, for example `{"demo":"Example Bot"}`. Aliases are never exposed automatically; unmapped aliases produce `automation`. Malformed mapping configuration fails closed at signer construction. Labels must match ASCII `^[A-Za-z0-9][A-Za-z0-9 ._-]{0,47}$`, have no surrounding whitespace or secret-like content, otherwise `automation` is used. This public metadata is an unverified claim, not proof of authorship. Older clients may ignore the tag and display only the unmarked body.
+
+Client-mode dry run returns the exact body preview and via tag as JSON. For manual inspection, ` Hello  ` with `{"demo":"Example Bot"}` previews body ` Hello` and tag `["buzz:via","Example Bot"]`.
+
 ## Relay protocol
 
 The signer uses NIP-98 authenticated HTTPS POST requests: `/query` accepts an array of Nostr filters and returns verified events; `/events` accepts a signed event and returns an acceptance result. Message events use kind 9 and channel `h` tags. Channel metadata/roster queries use kinds 39000/39002; create/add/remove operations publish kinds 9007/9000/9001. Use a trusted relay that implements this protocol and accepts the corresponding event kinds.
 
 ## Trust and limits
 
-Every message is signed by one shared identity. The visible alias is text supplied by the gateway, not proof of an individual author's identity. Trust the gateway, database administrators and anyone who can access the socket: socket clients can bypass gateway authorization, supply arbitrary aliases and invoke operator actions. Do not let key holders edit their own grants or aliases. Message text and aliases are visible to the relay; input filters cannot reliably detect all secrets or impersonation.
+Every message is signed by one shared identity. In legacy mode, the visible alias is text supplied by the gateway, not proof of an individual author's identity; client mode publishes only explicitly mapped public labels, not the underlying aliases. Trust the gateway, database administrators and anyone who can access the socket: socket clients can bypass gateway authorization, supply arbitrary aliases and invoke operator actions. Do not let key holders edit their own grants or aliases. Message text and public attribution labels are visible to the relay; input filters cannot reliably detect all secrets or impersonation.
 
 The gateway trusts LiteLLM for bearer-key verification, then checks the authoritative DB grant on every request. TLS, network isolation, credential rotation, database schema compatibility and relay availability remain operator responsibilities. The local signer socket is a security boundary: restrict its parent directory and process access. Admin capability is digest-based and optional. This project does not provide deployment manifests, TLS termination, rate limiting, auditing, key issuance or abuse protection. Review the code and adapt the DB query to your LiteLLM version before production use.
 

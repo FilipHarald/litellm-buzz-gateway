@@ -20,10 +20,60 @@ const signer = (extra = {}) => createSigner({
 });
 
 test("dry run uses the three-robot template and never fetches", async () => {
+  delete process.env.BUZZ_ATTRIBUTION;
   const sign = signer({ fetchImpl: () => assert.fail("network used") });
   assert.deepEqual(await sign(base), { preview: '🤖 Hello\n🤖 from "Model.v2_test-1" via lite-llm MCP 🤖' });
   assert.deepEqual(await sign({ ...base, text: "Hello\nthere" }),
                    { preview: '🤖 Hello\nthere\n🤖 from "Model.v2_test-1" via lite-llm MCP 🤖' });
+});
+
+test("client attribution signs clean body and only explicitly mapped safe public labels", async () => {
+  const previous = process.env.BUZZ_ATTRIBUTION, previousLabels = process.env.BUZZ_VIA_LABELS;
+  process.env.BUZZ_ATTRIBUTION = "client";
+  process.env.BUZZ_VIA_LABELS = JSON.stringify({ "Model.v2_test-1": "Example Bot", bad: "  unsafe" });
+  let event;
+  try {
+    const sign = signer({ fetchImpl: async (url, opts) => {
+      event = JSON.parse(opts.body);
+      return Response.json({ accepted: true });
+    } });
+    const preview = await sign({ ...base, text: "Hello  " });
+    assert.equal(preview.preview, "Hello");
+    assert.deepEqual(preview.tags, [["buzz:via", "Example Bot"]]);
+    process.env.BUZZ_SIGNER_LIVE = "1";
+    await sign({ ...base, text: "Hello  ", dry_run: false });
+    assert.equal(verifyEvent(event), true);
+    assert.equal(event.kind, 9);
+    assert.ok(!JSON.stringify(event).includes(base.alias));
+    assert.equal(event.content, "Hello");
+    assert.equal(event.tags.filter(t => t[0] === "buzz:via").length, 1);
+    assert.deepEqual(event.tags[2], ["buzz:via", "Example Bot"]);
+    for (const alias of ["bad", "unmapped", "constructor"]) {
+      const result = await sign({ ...base, alias, dry_run: false });
+      assert.equal(result.id, event.id);
+      assert.equal(verifyEvent(event), true);
+      assert.deepEqual(event.tags.slice(2), [["buzz:via", "automation"]]);
+    }
+    assert.deepEqual((await signer()({ ...base, alias: "bad" })).tags, [["buzz:via", "automation"]]);
+    process.env.BUZZ_VIA_LABELS = JSON.stringify({ "Model.v2_test-1": "A".repeat(48) });
+    assert.equal((await signer()({ ...base })).tags[0][1].length, 48);
+    process.env.BUZZ_VIA_LABELS = JSON.stringify({ "Model.v2_test-1": "A".repeat(49) });
+    assert.equal((await signer()({ ...base })).tags[0][1], "automation");
+    process.env.BUZZ_VIA_LABELS = "not json";
+    assert.throws(() => signer(), /invalid via labels/);
+    process.env.BUZZ_VIA_LABELS = "{}";
+    process.env.BUZZ_ATTRIBUTION = "unknown";
+    assert.throws(() => signer(), /invalid attribution mode/);
+    process.env.BUZZ_ATTRIBUTION = "client";
+    const unsafe = signer();
+    assert.equal((await unsafe({ ...base })).tags[0][1], "automation");
+    assert.deepEqual(await unsafe({ ...base, tags: [] }), { error: true });
+    assert.deepEqual(await unsafe({ ...base, via: "secret" }), { error: true });
+  } finally {
+    if (previous === undefined) delete process.env.BUZZ_ATTRIBUTION; else process.env.BUZZ_ATTRIBUTION = previous;
+    if (previousLabels === undefined) delete process.env.BUZZ_VIA_LABELS; else process.env.BUZZ_VIA_LABELS = previousLabels;
+    delete process.env.BUZZ_SIGNER_LIVE;
+  }
 });
 
 test("admin operations validate their boundary and private channel previews project safely", async () => {
